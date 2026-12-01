@@ -15,7 +15,31 @@ ORDINALS = {
     "author_prior_projects": {"0": 0, "1-2": 1, "3-5": 2, "6+": 3},
     "author_account_age_years": {"<1": 0, "1-2": 1, "3-5": 2, "6+": 3},
 }
-LABELS_AND_ID = ["project_id", "hours_spent", "log_hours", "hours_bucket"]
+# Select the published input columns in the order used in validation.
+RAW_FEATURE_COLUMNS = [
+    "num_commits", "active_commit_days", "project_span_days", "commit_cadence",
+    "pct_commits_weekend", "pct_commits_late_night", "lines_added_total",
+    "lines_deleted_total", "churn_ratio", "median_lines_per_commit",
+    "max_lines_in_one_commit", "pct_code_in_first_commit", "num_commit_authors",
+    "avg_commit_msg_length", "pct_generic_commit_msgs", "num_branches",
+    "num_merge_commits",
+    "lines_of_code", "num_source_files", "num_directories", "max_dir_depth",
+    "num_languages", "primary_language", "pct_primary_language", "num_dependencies",
+    "framework", "uses_game_engine", "has_tests", "num_test_files", "has_ci_config",
+    "has_dockerfile", "has_backend", "has_database", "avg_file_length",
+    "comment_line_ratio",
+    "num_image_files", "num_audio_files", "num_3d_model_files", "num_font_files",
+    "asset_size_mb", "has_custom_art",
+    "readme_word_count", "readme_num_headings", "readme_num_images",
+    "readme_num_code_blocks", "readme_has_install_instructions", "has_license",
+    "has_docs_folder",
+    "url_is_live", "hosting_type", "page_weight_kb", "num_js_files_loaded",
+    "num_internal_pages", "is_mobile_responsive", "has_custom_domain", "load_time_ms",
+    "description_word_count", "project_category", "is_multiplayer", "mentions_ai_api",
+    "is_clone_or_tutorial", "stars", "forks", "num_issues", "num_pull_requests",
+    "num_releases", "is_forked_from_template", "author_prior_projects",
+    "author_account_age_years",
+]
 LOG_FEATURES = {
     "l_loc": "lines_of_code",
     "l_add": "lines_added_total",
@@ -29,10 +53,10 @@ GROUP_STATS = ["l_loc", "l_days", "l_commits", "num_source_files", "l_span", "l_
 MODEL_SEEDS = (42, 777, 2024)
 
 
-def prepare_base_features(data, raw_columns):
-    features = data.loc[:, raw_columns].copy()
+def prepare_base_features(data):
+    features = data.loc[:, RAW_FEATURE_COLUMNS].copy()
 
-    for column in raw_columns:
+    for column in RAW_FEATURE_COLUMNS:
         values = features[column].astype("string")
         if column in CATEGORIES:
             features[column] = values.fillna("NA").astype(object)
@@ -114,7 +138,7 @@ def add_activity_features(base):
     ).replace([np.inf, -np.inf], np.nan)
 
 
-def predict_xgboost(train_features, log_hours, test_features, *, depth, seeds):
+def predict_xgboost(train_features, log_target, test_features, *, depth, seeds):
     train_encoded = train_features.copy()
     test_encoded = test_features.copy()
     for column in CATEGORIES:
@@ -137,13 +161,13 @@ def predict_xgboost(train_features, log_hours, test_features, *, depth, seeds):
             n_jobs=4,
             random_state=seed,
         )
-        model.fit(train_encoded, log_hours)
+        model.fit(train_encoded, log_target)
         predictions.append(model.predict(test_encoded))
 
     return np.mean(predictions, axis=0)
 
 
-def predict_catboost(train_features, log_hours, test_features):
+def predict_catboost(train_features, log_target, test_features):
     predictions = []
     for seed in MODEL_SEEDS:
         model = CatBoostRegressor(
@@ -158,7 +182,7 @@ def predict_catboost(train_features, log_hours, test_features):
             verbose=False,
             allow_writing_files=False,
         )
-        model.fit(train_features, log_hours)
+        model.fit(train_features, log_target)
         predictions.append(model.predict(test_features))
 
     return np.mean(predictions, axis=0)
@@ -166,25 +190,24 @@ def predict_catboost(train_features, log_hours, test_features):
 
 def predict_hours(train, test):
     """Fit the notebook's Trees + activity blend and return predictions in hours."""
-    raw_columns = train.columns.drop(LABELS_AND_ID, errors="ignore").tolist()
-    log_hours = np.log1p(train["hours_spent"].to_numpy(dtype=float))
-    train_base = prepare_base_features(train, raw_columns)
-    test_base = prepare_base_features(test, raw_columns)
+    log_target = np.log1p(train["hours_spent"].to_numpy(dtype=float))
+    train_base = prepare_base_features(train)
+    test_base = prepare_base_features(test)
     train_rich, test_rich = add_relative_features(train_base, test_base)
 
-    xgb = predict_xgboost(train_rich, log_hours, test_rich, depth=4, seeds=MODEL_SEEDS)
-    cat = predict_catboost(train_rich, log_hours, test_rich)
+    xgb = predict_xgboost(train_rich, log_target, test_rich, depth=4, seeds=MODEL_SEEDS)
+    cat = predict_catboost(train_rich, log_target, test_rich)
     activity = predict_xgboost(
         add_activity_features(train_base),
-        log_hours,
+        log_target,
         add_activity_features(test_base),
         depth=3,
         seeds=(42,),
     )
 
     tree_blend = (0.2592 * xgb + 0.164 * cat) / (0.2592 + 0.164)
-    blended_log_hours = 0.85 * tree_blend + 0.15 * activity
-    return np.expm1(blended_log_hours).clip(0.1, 140.7)
+    blended_log_prediction = 0.85 * tree_blend + 0.15 * activity
+    return np.expm1(blended_log_prediction).clip(0.1, 140.7)
 
 
 def main():
