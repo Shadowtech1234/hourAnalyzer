@@ -21,7 +21,17 @@ if (
 train = pd.read_csv(data_dir / "train.csv")
 test = pd.read_csv(data_dir / "test.csv", dtype={"project_id": str})
 
-features = ["num_commits", "active_commit_days", "lines_of_code", "num_source_files"]
+features = [
+    "num_commits",
+    "active_commit_days",
+    "lines_of_code",
+    "num_source_files",
+    "project_span_days",
+    "lines_deleted_total",
+    "num_image_files",
+    "readme_word_count",
+]
+
 X_train = np.log1p(train[features])
 X_test = np.log1p(test[features])
 
