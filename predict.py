@@ -2,10 +2,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 data_dir = Path.cwd()
 practice_dir = data_dir / "local_test"
@@ -32,12 +33,35 @@ features = [
     "readme_word_count",
 ]
 
-X_train = np.log1p(train[features])
-X_test = np.log1p(test[features])
+
+def prepare_inputs(data):
+    inputs = np.log1p(data[features])
+    inputs["project_category"] = (
+        data["project_category"].astype("string").fillna("missing")
+    )
+    return inputs
+
+
+X_train = prepare_inputs(train)
+X_test = prepare_inputs(test)
+
+preprocessing = ColumnTransformer(
+    [
+        (
+            "numeric",
+            make_pipeline(SimpleImputer(strategy="median"), StandardScaler()),
+            features,
+        ),
+        (
+            "category",
+            OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+            ["project_category"],
+        ),
+    ]
+)
 
 model = make_pipeline(
-    SimpleImputer(strategy="median"),
-    StandardScaler(),
+    preprocessing,
     HistGradientBoostingRegressor(
         max_iter=100,
         max_leaf_nodes=7,
