@@ -1,3 +1,5 @@
+"""Train the Hour Detective tree blend and write Haggle's predictions CSV."""
+
 from pathlib import Path
 
 import numpy as np
@@ -189,7 +191,7 @@ def predict_catboost(train_features, log_target, test_features):
 
 
 def predict_hours(train, test):
-    """Fit the notebook's Trees + activity blend and return predictions in hours."""
+    """Fit the XGBoost and CatBoost blend on the supplied training rows."""
     log_target = np.log1p(train["hours_spent"].to_numpy(dtype=float))
     train_base = prepare_base_features(train)
     test_base = prepare_base_features(test)
@@ -224,8 +226,10 @@ def main():
     train = pd.read_csv(data_dir / "train.csv")
     test = pd.read_csv(data_dir / "test.csv", dtype={"project_id": str})
     hours = predict_hours(train, test)
-    if not np.isfinite(hours).all():
-        raise ValueError("The model produced non-finite predictions.")
+    if hours.shape != (len(test),):
+        raise ValueError(f"Expected one prediction for each of the {len(test)} test projects.")
+    if not np.isfinite(hours).all() or (hours < 0).any():
+        raise ValueError("Predicted hours must be finite and nonnegative.")
 
     predictions = pd.DataFrame({"project_id": test["project_id"], "hours_spent": hours})
     output_path = data_dir / "predictions.csv"
