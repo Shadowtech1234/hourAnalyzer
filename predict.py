@@ -208,8 +208,7 @@ def predict_hours(train, test):
     )
 
     tree_blend = (0.2592 * xgb + 0.164 * cat) / (0.2592 + 0.164)
-    blended_log_prediction = 0.85 * tree_blend + 0.15 * activity
-    return np.expm1(blended_log_prediction).clip(0.1, 140.7)
+    
 
 
 def main():
